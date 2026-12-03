@@ -33,7 +33,7 @@ jobs:
       - name: A container reaches an allowlisted host through the proxy
         run: |
           docker run --rm alpine:3.22 sh -c 'env | grep -i _proxy= | sort'
-          docker run --rm "$CURL_IMAGE" -fsS https://api.github.com/zen; echo
+          docker run --rm "$CURL_IMAGE" -fsS -o /dev/null -w 'github.com/robots.txt %{http_code}\n' https://github.com/robots.txt
 
       - name: Pull from GHCR
         run: docker run --rm ghcr.io/containerd/busybox:1.36 echo pulled from ghcr.io
@@ -69,7 +69,25 @@ jobs:
             'RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*' \
             > Dockerfile
           docker build --progress plain -t canary-build .
-          docker run --rm canary-build curl -fsS https://api.github.com/zen; echo
+          docker run --rm canary-build curl -fsS -o /dev/null -w 'github.com/robots.txt %{http_code}\n' https://github.com/robots.txt
+
+  container-job:
+    runs-on: myrunner-canary-docker
+    timeout-minutes: 10
+    container: curlimages/curl:8.17.0
+    services:
+      web:
+        image: nginx:1.29-alpine
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - name: A job container reaches an allowlisted host through the proxy
+        run: |
+          env | grep -i _proxy= | sort
+          curl -fsS -o /dev/null -w 'github.com/robots.txt %{http_code}\n' https://github.com/robots.txt
+      - name: A job container reaches a service container
+        run: curl -fsS --noproxy web -o /dev/null -w '%{http_code}\n' http://web/
 
   no-docker:
     runs-on: myrunner-canary-nodock
