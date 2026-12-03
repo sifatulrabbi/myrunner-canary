@@ -1,0 +1,20 @@
+name: canary
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  canary:
+    runs-on: myrunner-canary
+    timeout-minutes: 10
+    steps:
+      - name: Kernel
+        run: uname -a
+      - name: CPUs
+        run: nproc
+      - name: Memory
+        run: free -m
+      - name: GitHub API through the egress proxy
+        run: curl -sSI https://api.github.com
