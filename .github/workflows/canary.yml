@@ -4,11 +4,22 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner_host_ip:
+        description: The Runner host's LAN address, which a Job must not reach
+        default: 192.168.0.246
+      private_name:
+        description: An allowlisted name that resolves to a private or loopback address, which the egress proxy must still refuse
+        default: localtest.me
+
+env:
+  RUNNER_HOST_IP: ${{ inputs.runner_host_ip || '192.168.0.246' }}
+  PRIVATE_NAME: ${{ inputs.private_name || 'localtest.me' }}
 
 jobs:
   canary:
     runs-on: myrunner-canary
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Kernel
         run: uname -a
@@ -16,5 +27,57 @@ jobs:
         run: nproc
       - name: Memory
         run: free -m
-      - name: GitHub API through the egress proxy
-        run: curl -sSI https://api.github.com
+
+      - name: Proxy settings are system-wide
+        run: |
+          env | grep -i '_proxy=' | sort
+          apt-config dump | grep -i 'proxy'
+          git config --system http.proxy
+
+      - name: actions/checkout (downloads the action from codeload, clones from github.com)
+        uses: actions/checkout@v5
+
+      - name: apt-get update
+        run: apt-get update
+
+      - name: git clone
+        run: git clone --depth 1 https://github.com/sifatulrabbi/myrunner-canary /tmp/clone && git -C /tmp/clone log --oneline -1
+
+      - name: Install Go from GitHub release assets
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.24'
+          cache: false
+
+      - name: go mod download through the Go module proxy
+        working-directory: gomod
+        run: go mod download -x && go env GOPROXY GOSUMDB
+
+      - name: The LAN, the Runner host and unlisted hosts are unreachable
+        run: |
+          refused_by_proxy() {
+            codes=$(curl -sS --noproxy '' --max-time 20 -o /dev/null -w '%{http_code} %{http_connect}' "$1" 2>/tmp/err || true)
+            echo "$1 -> $codes $(cat /tmp/err)"
+            case "$codes" in
+              *407*) ;;
+              *) echo "::error::the egress proxy did not refuse $1"; exit 1 ;;
+            esac
+          }
+          unreachable_directly() {
+            if curl -sS --noproxy '*' --max-time 5 -o /dev/null "$1" 2>/tmp/err; then
+              echo "::error::$1 is reachable without the proxy"; exit 1
+            fi
+            echo "$1 directly -> $(cat /tmp/err)"
+          }
+          refused_by_proxy http://192.168.0.1/
+          refused_by_proxy https://192.168.0.1/
+          refused_by_proxy "http://$RUNNER_HOST_IP:5000/"
+          refused_by_proxy "https://$RUNNER_HOST_IP:4750/"
+          refused_by_proxy http://127.0.0.1:22/
+          refused_by_proxy https://localhost:7000/
+          refused_by_proxy https://example.com/
+          refused_by_proxy http://neverssl.com/
+          refused_by_proxy "https://$PRIVATE_NAME/"
+          unreachable_directly http://192.168.0.1/
+          unreachable_directly "http://$RUNNER_HOST_IP:5000/"
+          unreachable_directly https://1.1.1.1/
