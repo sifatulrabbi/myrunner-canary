@@ -1,0 +1,76 @@
+name: docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runner_host_ip:
+        description: The Runner host's LAN address, which a container must not reach
+        default: 192.168.0.246
+
+env:
+  RUNNER_HOST_IP: ${{ inputs.runner_host_ip || '192.168.0.246' }}
+
+jobs:
+  docker:
+    runs-on: myrunner-canary-docker
+    timeout-minutes: 15
+    steps:
+      - name: Docker is running
+        run: docker info --format '{{.ServerVersion}} {{.Driver}}' && docker buildx version
+
+      - name: docker run hello-world (pull from Docker Hub)
+        run: docker run --rm hello-world
+
+      - name: A container reaches an allowlisted host through the proxy
+        run: |
+          docker run --rm alpine:3.22 sh -c 'env | grep -i _proxy= | sort'
+          docker run --rm alpine:3.22 wget -qO- https://api.github.com | head -c 300; echo
+
+      - name: Pull from GHCR
+        run: docker run --rm ghcr.io/containerd/busybox:1.36 echo pulled from ghcr.io
+
+      - name: A container is refused an unlisted host, the LAN and the Runner host
+        run: |
+          refused_by_proxy() {
+            if docker run --rm alpine:3.22 wget -q -O /dev/null -T 20 "$1" 2>/tmp/err; then
+              echo "::error::a container reached $1 through the proxy"; exit 1
+            fi
+            echo "$1 -> $(cat /tmp/err)"
+            grep -q 407 /tmp/err || { echo "::error::the egress proxy did not refuse $1"; exit 1; }
+          }
+          unreachable_directly() {
+            if docker run --rm alpine:3.22 wget -Y off -q -O /dev/null -T 5 "$1" 2>/tmp/err; then
+              echo "::error::a container reached $1 without the proxy"; exit 1
+            fi
+            echo "$1 directly -> $(cat /tmp/err)"
+          }
+          refused_by_proxy https://example.com/
+          refused_by_proxy http://192.168.0.1/
+          refused_by_proxy "http://$RUNNER_HOST_IP:5000/"
+          unreachable_directly http://192.168.0.1/
+          unreachable_directly "http://$RUNNER_HOST_IP:5000/"
+          unreachable_directly http://1.1.1.1/
+
+      - name: docker build installs a package through the proxy and the result runs
+        run: |
+          mkdir -p /tmp/build && cd /tmp/build
+          printf '%s\n' \
+            'FROM debian:trixie-slim' \
+            'RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*' \
+            > Dockerfile
+          docker build --progress plain -t canary-build .
+          docker run --rm canary-build curl -sSI https://api.github.com | head -1
+
+  no-docker:
+    runs-on: myrunner-canary-nodock
+    timeout-minutes: 10
+    steps:
+      - name: Docker is absent without the toggle
+        run: |
+          if docker info >/dev/null 2>&1; then echo "::error::docker info succeeded without the toggle"; exit 1; fi
+          if pgrep -x dockerd; then echo "::error::dockerd is running without the toggle"; exit 1; fi
+          echo "no Docker daemon, as expected"
