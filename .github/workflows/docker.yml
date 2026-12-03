@@ -71,6 +71,24 @@ jobs:
           docker build --progress plain -t canary-build .
           docker run --rm canary-build curl -fsS https://api.github.com/zen; echo
 
+  container-job:
+    runs-on: myrunner-canary-docker
+    timeout-minutes: 10
+    container: curlimages/curl:8.17.0
+    services:
+      web:
+        image: nginx:1.29-alpine
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - name: A job container reaches an allowlisted host through the proxy
+        run: |
+          env | grep -i _proxy= | sort
+          curl -fsS https://api.github.com/zen; echo
+      - name: A job container reaches a service container
+        run: curl -fsS --noproxy web -o /dev/null -w '%{http_code}\n' http://web/
+
   no-docker:
     runs-on: myrunner-canary-nodock
     timeout-minutes: 10
