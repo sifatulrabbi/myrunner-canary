@@ -13,6 +13,11 @@ on:
 
 env:
   RUNNER_HOST_IP: ${{ inputs.runner_host_ip || '192.168.0.246' }}
+  CURL_IMAGE: curlimages/curl:8.17.0
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   docker:
@@ -28,7 +33,7 @@ jobs:
       - name: A container reaches an allowlisted host through the proxy
         run: |
           docker run --rm alpine:3.22 sh -c 'env | grep -i _proxy= | sort'
-          docker run --rm alpine:3.22 wget -qO- https://api.github.com | head -c 300; echo
+          docker run --rm "$CURL_IMAGE" -fsS https://api.github.com/zen; echo
 
       - name: Pull from GHCR
         run: docker run --rm ghcr.io/containerd/busybox:1.36 echo pulled from ghcr.io
@@ -36,14 +41,15 @@ jobs:
       - name: A container is refused an unlisted host, the LAN and the Runner host
         run: |
           refused_by_proxy() {
-            if docker run --rm alpine:3.22 wget -q -O /dev/null -T 20 "$1" 2>/tmp/err; then
-              echo "::error::a container reached $1 through the proxy"; exit 1
-            fi
-            echo "$1 -> $(cat /tmp/err)"
-            grep -q 407 /tmp/err || { echo "::error::the egress proxy did not refuse $1"; exit 1; }
+            codes=$(docker run --rm "$CURL_IMAGE" -sS --max-time 20 -o /dev/null -w '%{http_code} %{http_connect}' "$1" 2>/tmp/err || true)
+            echo "$1 -> $codes $(cat /tmp/err)"
+            case "$codes" in
+              *407*) ;;
+              *) echo "::error::the egress proxy did not refuse $1 from a container"; exit 1 ;;
+            esac
           }
           unreachable_directly() {
-            if docker run --rm alpine:3.22 wget -Y off -q -O /dev/null -T 5 "$1" 2>/tmp/err; then
+            if docker run --rm "$CURL_IMAGE" -sS --noproxy '*' --max-time 5 -o /dev/null "$1" 2>/tmp/err; then
               echo "::error::a container reached $1 without the proxy"; exit 1
             fi
             echo "$1 directly -> $(cat /tmp/err)"
@@ -63,7 +69,7 @@ jobs:
             'RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*' \
             > Dockerfile
           docker build --progress plain -t canary-build .
-          docker run --rm canary-build curl -sSI https://api.github.com | head -1
+          docker run --rm canary-build curl -fsS https://api.github.com/zen; echo
 
   no-docker:
     runs-on: myrunner-canary-nodock
