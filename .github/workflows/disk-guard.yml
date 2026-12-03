@@ -1,0 +1,24 @@
+name: disk-guard
+
+on:
+  workflow_dispatch:
+    inputs:
+      write_mib:
+        description: MiB to write inside the VM; myrunner must destroy the VM once host free space drops below its floor
+        default: '4096'
+
+jobs:
+  fill:
+    runs-on: myrunner-canary
+    timeout-minutes: 10
+    steps:
+      - name: Write to the VM disk, then wait for the disk guard
+        run: |
+          df -h /
+          dd if=/dev/zero of=/root/fill bs=1M count=${{ inputs.write_mib }} conv=fsync
+          df -h /
+          sleep 300
+      - name: Not reached when the disk guard works
+        run: |
+          echo "::error::the disk guard did not destroy the VM"
+          exit 1
