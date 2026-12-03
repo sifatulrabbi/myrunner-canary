@@ -1,0 +1,16 @@
+name: canary-2
+
+on:
+  workflow_dispatch:
+
+jobs:
+  canary:
+    runs-on: myrunner-canary-2
+    timeout-minutes: 10
+    steps:
+      - name: Kernel
+        run: uname -a
+      - name: Hold the job slot for a while
+        run: sleep 30
+      - name: GitHub API through the egress proxy
+        run: curl -sSI https://api.github.com
